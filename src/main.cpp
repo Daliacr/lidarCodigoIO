@@ -1,0 +1,190 @@
+#include <Arduino.h>
+#include <ESP32Servo.h>
+#include <DFRobot_TFmini.h>
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+
+// El ESP32 tiene Serial2 por hardware en los pines 16 y 17 
+#define RXD2 17 // Conectar al TX (Azul) del TFmini
+#define TXD2 16 // Conectar al RX (Verde) del TFmini
+
+#define PIN_SERVO_AZ 18 
+#define PIN_SERVO_LA 19
+
+//Definición de los sensores y actuadores
+DFRobot_TFmini TFmini;
+Servo MOTOR_AZ;
+Servo MOTOR_LA;
+
+
+//-----------------------Credenciales de Wifi -------------------
+int status = WL_IDLE_STATUS; 
+const char *NAME = "sagemcomDF20";
+const char *PASS = "EDUZNU2N2CDNJN"; 
+
+//---------------------------------------------------------------
+
+//-----------------------Credenciales de MQTT -------------------
+const char* MQTT_SERVER = "192.168.0.27";
+const int MQTT_PORT = 1883;
+const char* MQTT_USER = "";
+const char* MQTT_PASSWORD = "";
+const char* MQTT_TOPIC = "Lidar/Distance";
+//---------------------------------------------------------------
+
+//Inicialización de cliente MQTT
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+JsonDocument doc;
+
+uint16_t  distanceT;
+
+//-----------------------Declaración de funciones -------------------
+void wifiSetup();
+void mqttSetup();
+void servoSetup();
+uint16_t leerTFmini();
+//-------------------------------------------------------------------
+
+void setup() {
+
+  Serial.begin(115200);
+  Serial.println("Iniciando");
+
+  wifiSetup();
+  mqttSetup();
+  servoSetup();
+
+  Serial2.begin(115200, SERIAL_8N1, RXD2, TXD2);
+  uint8_t cmd_100Hz[] = {0x5A, 0x06, 0x03, 0x64, 0x00, 0xC7};
+  Serial2.write(cmd_100Hz, sizeof(cmd_100Hz));
+  delay(100);
+  TFmini.begin(Serial2);
+  Serial.println("Iniciando");
+  delay(1000);
+
+
+}
+
+void loop() {
+  
+  for(uint8_t j = 0; j <= 180;j++)//Comienza el barrido con el ángulo theta
+  { 
+    
+    MOTOR_AZ.write(j);
+    client.loop();
+    doc["theta"] = j;
+    JsonArray distances = doc["distances"].to<JsonArray>();
+    /*El array se irá enviado con el siguiente formato : 
+    theta: <valor>, distances: [<valor1>, <valor2>, ...] */
+    unsigned long Time1 = millis();
+    if(j%2 == 0) //Si el ángulo es par o cero irá hacia un lado si no al contrario
+    { 
+      for(uint8_t i = 0; i <= 180; i++) //Movemos el angulo phi y creamos el vector de distancias
+      {
+
+        MOTOR_LA.write(i);
+        if(TFmini.measure())
+        {                     
+          distanceT = leerTFmini();
+          distances.add(distanceT); //Añadimos la distancia
+       }
+
+      }
+   }else{
+    for(uint8_t i = 181; i > 0; i--)
+    {
+        MOTOR_LA.write(i);
+        if(TFmini.measure()){                                
+          distanceT = leerTFmini();
+          distances.add(distanceT);     
+        }
+        
+      } 
+    }
+    unsigned long Time2 = millis();
+    //Serializamos el JSON y lo publicamos en el tópico MQTT
+    char buffer[1024];
+    size_t n = serializeJson(doc, buffer);
+    client.publish(MQTT_TOPIC, buffer, n);
+    unsigned long Time3 = millis();
+    Serial.print("Tiempo de barrido: ");
+    Serial.print(Time2 - Time1);
+    Serial.print(" ms");
+    Serial.print(" Tiempo de publicación: ");
+    Serial.print(Time3 - Time2);
+    Serial.println(" ms");
+  }
+}
+
+
+ void wifiSetup()
+ {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(NAME, PASS);
+  while(status != WL_CONNECTED){
+    Serial.println("Conectando wifi");
+    delay(500);
+    status = WiFi.status();
+  }
+  Serial.print("WiFi conectado. IP del ESP32: ");
+}
+
+void mqttSetup()
+{
+  client.setClient(espClient);
+  client.setServer(MQTT_SERVER, MQTT_PORT);
+  while (!client.connected()){
+      Serial.println("Conectando MQTT...");
+      if (client.connect("espClient_lidar", MQTT_USER, MQTT_PASSWORD)) {
+        Serial.println("Conectado a MQTT");
+      } else {
+        Serial.print("Error al conectar a MQTT, rc=");
+        Serial.print(client.state());
+        delay(2000);
+      }
+  }
+    client.setBufferSize(1024); 
+}
+
+void servoSetup()
+{
+//Alocamos los timer para confirmar el correcto funcionamiento 
+  ESP32PWM::allocateTimer(0);
+  ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
+  ESP32PWM::allocateTimer(3);
+
+  MOTOR_AZ.setPeriodHertz(50);
+  MOTOR_LA.setPeriodHertz(50);
+
+  MOTOR_AZ.attach(PIN_SERVO_AZ, 500, 2400);
+  MOTOR_LA.attach(PIN_SERVO_LA, 500, 2400);
+}
+
+uint16_t leerTFmini() {
+  uint8_t buf[9];
+
+  // Descarta tramas viejas acumuladas para leer el dato más reciente
+  while (Serial2.available() > 18) {
+    Serial2.read();
+  }
+
+  unsigned long inicio = millis();
+  while (millis() - inicio < 50) { // Timeout de seguridad de 50 ms
+    if (Serial2.available() >= 9) {
+      if (Serial2.read() == 0x59 && Serial2.peek() == 0x59) {
+        buf[0] = 0x59;
+        Serial2.readBytes(&buf[1], 8);
+        uint8_t checksum = 0;
+        for (int k = 0; k < 8; k++) checksum += buf[k];
+        if (checksum == buf[8]) {
+          return buf[2] | (buf[3] << 8);
+        }
+      }
+    }
+  }
+  return 0; // Timeout o trama inválida
+}
