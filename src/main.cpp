@@ -12,6 +12,9 @@
 #define PIN_SERVO_AZ 18 
 #define PIN_SERVO_LA 19
 
+#define INICIO 21
+#define PARADA 22
+
 //Definición de los sensores y actuadores
 DFRobot_TFmini TFmini;
 Servo MOTOR_AZ;
@@ -40,12 +43,16 @@ PubSubClient client(espClient);
 JsonDocument doc;
 
 uint16_t  distanceT;
+unsigned long t1, t2;
+bool barrido = false;
 
 //-----------------------Declaración de funciones -------------------
 void wifiSetup();
 void mqttSetup();
 void servoSetup();
 uint16_t leerTFmini();
+void IRAM_ATTR inicio();
+void IRAM_ATTR parada();
 //-------------------------------------------------------------------
 
 void setup() {
@@ -53,6 +60,11 @@ void setup() {
   Serial.begin(115200);
   Serial.println("Iniciando");
 
+  pinMode(INICIO, INPUT_PULLUP); //Pin de inicio del barrido
+  pinMode(PARADA, INPUT_PULLUP); //Pin de parada del barrido
+
+  attachInterrupt(digitalPinToInterrupt(INICIO), inicio, FALLING);
+  attachInterrupt(digitalPinToInterrupt(PARADA), parada, FALLING);
   wifiSetup();
   mqttSetup();
   servoSetup();
@@ -69,53 +81,58 @@ void setup() {
 }
 
 void loop() {
-  
-  for(uint8_t j = 0; j <= 180;j++)//Comienza el barrido con el ángulo theta
-  { 
-    
-    MOTOR_AZ.write(j);
-    client.loop();
-    doc["theta"] = j;
-    JsonArray distances = doc["distances"].to<JsonArray>();
-    /*El array se irá enviado con el siguiente formato : 
-    theta: <valor>, distances: [<valor1>, <valor2>, ...] */
-    unsigned long Time1 = millis();
-    if(j%2 == 0) //Si el ángulo es par o cero irá hacia un lado si no al contrario
+  client.loop(); 
+  while(barrido){
+ 
+    for(uint8_t j = 0; j <= 180;j++)//Comienza el barrido con el ángulo theta
     { 
-      for(uint8_t i = 0; i <= 180; i++) //Movemos el angulo phi y creamos el vector de distancias
-      {
+      
+      MOTOR_AZ.write(j);
+      client.loop();
+      doc["theta"] = j;
+      JsonArray distances = doc["distances"].to<JsonArray>();
+      /*El array se irá enviado con el siguiente formato : 
+      theta: <valor>, distances: [<valor1>, <valor2>, ...] */
+      unsigned long Time1 = millis();
+      if(j%2 == 0) //Si el ángulo es par o cero irá hacia un lado si no al contrario
+      { 
+        for(uint8_t i = 0; i <= 180; i++) //Movemos el angulo phi y creamos el vector de distancias
+        {
 
-        MOTOR_LA.write(i);
-        if(TFmini.measure())
-        {                     
-          distanceT = leerTFmini();
-          distances.add(distanceT); //Añadimos la distancia
-       }
-
-      }
-   }else{
-    for(uint8_t i = 181; i > 0; i--)
-    {
-        MOTOR_LA.write(i);
-        if(TFmini.measure()){                                
-          distanceT = leerTFmini();
-          distances.add(distanceT);     
+          MOTOR_LA.write(i);
+          if(TFmini.measure())
+          {                     
+            distanceT = leerTFmini();
+            distances.add(distanceT); //Añadimos la distancia
         }
-        
-      } 
+        if(!barrido) break; //Si se ha pulsado el botón de parada salimos del bucle
+
+        }
+    }else{
+      for(uint8_t i = 181; i > 0; i--)
+      {
+          MOTOR_LA.write(i);
+          if(TFmini.measure()){                                
+            distanceT = leerTFmini();
+            distances.add(distanceT);     
+          }
+          if(!barrido) break; //Si se ha pulsado el botón de parada salimos del bucle
+        } 
+      }
+      unsigned long Time2 = millis();
+      //Serializamos el JSON y lo publicamos en el tópico MQTT
+      char buffer[1024];
+      size_t n = serializeJson(doc, buffer);
+      client.publish(MQTT_TOPIC, buffer, n);
+      unsigned long Time3 = millis();
+      Serial.print("Tiempo de barrido: ");
+      Serial.print(Time2 - Time1);
+      Serial.print(" ms");
+      Serial.print(" Tiempo de publicación: ");
+      Serial.print(Time3 - Time2);
+      Serial.println(" ms");
+      if(!barrido) break; //Si se ha pulsado el botón de parada salimos del bucle
     }
-    unsigned long Time2 = millis();
-    //Serializamos el JSON y lo publicamos en el tópico MQTT
-    char buffer[1024];
-    size_t n = serializeJson(doc, buffer);
-    client.publish(MQTT_TOPIC, buffer, n);
-    unsigned long Time3 = millis();
-    Serial.print("Tiempo de barrido: ");
-    Serial.print(Time2 - Time1);
-    Serial.print(" ms");
-    Serial.print(" Tiempo de publicación: ");
-    Serial.print(Time3 - Time2);
-    Serial.println(" ms");
   }
 }
 
@@ -187,4 +204,22 @@ uint16_t leerTFmini() {
     }
   }
   return 0; // Timeout o trama inválida
+}
+
+
+
+void IRAM_ATTR  inicio(){
+  t1 = millis();
+  if(t1 - t2 > 100){ 
+    barrido = true;
+  }
+  t2 = t1;
+}
+
+void IRAM_ATTR  parada(){
+  t1 = millis();
+  if(t1 - t2 > 100){ 
+    barrido = false;
+  }
+  t2 = t1;
 }
