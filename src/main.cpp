@@ -42,7 +42,7 @@ PubSubClient client(espClient);
 
 JsonDocument doc;
 
-uint16_t  distanceT;
+uint16_t  distanceT;//cm
 unsigned long t1, t2;
 bool barrido = false;
 
@@ -86,14 +86,13 @@ void loop() {
  
     for(uint8_t j = 0; j <= 180;j++)//Comienza el barrido con el ángulo theta
     { 
-      
       MOTOR_AZ.write(j);
       client.loop();
       doc["theta"] = j;
       JsonArray distances = doc["distances"].to<JsonArray>();
       /*El array se irá enviado con el siguiente formato : 
       theta: <valor>, distances: [<valor1>, <valor2>, ...] */
-      unsigned long Time1 = millis();
+
       if(j%2 == 0) //Si el ángulo es par o cero irá hacia un lado si no al contrario
       { 
         for(uint8_t i = 0; i <= 180; i++) //Movemos el angulo phi y creamos el vector de distancias
@@ -103,9 +102,10 @@ void loop() {
           if(TFmini.measure())
           {                     
             distanceT = leerTFmini();
+            if(distanceT > 1200) distanceT = 0; //Descartar valores erroneos
             distances.add(distanceT); //Añadimos la distancia
         }
-        if(!barrido) break; //Si se ha pulsado el botón de parada salimos del bucle
+        if(!barrido) break; 
 
         }
     }else{
@@ -114,25 +114,20 @@ void loop() {
           MOTOR_LA.write(i);
           if(TFmini.measure()){                                
             distanceT = leerTFmini();
+            if(distanceT > 1200) distanceT = 0;
             distances.add(distanceT);     
           }
-          if(!barrido) break; //Si se ha pulsado el botón de parada salimos del bucle
+          if(!barrido) break;
         } 
       }
-      unsigned long Time2 = millis();
+
       //Serializamos el JSON y lo publicamos en el tópico MQTT
       char buffer[1024];
       size_t n = serializeJson(doc, buffer);
       client.publish(MQTT_TOPIC, buffer, n);
-      unsigned long Time3 = millis();
-      Serial.print("Tiempo de barrido: ");
-      Serial.print(Time2 - Time1);
-      Serial.print(" ms");
-      Serial.print(" Tiempo de publicación: ");
-      Serial.print(Time3 - Time2);
-      Serial.println(" ms");
-      if(!barrido) break; //Si se ha pulsado el botón de parada salimos del bucle
+      if(!barrido) break; 
     }
+    barrido = false; //Termina el barrido
   }
 }
 
