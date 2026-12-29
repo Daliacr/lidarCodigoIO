@@ -13,9 +13,7 @@ MQTT_PASSWORD = "password"
 MQTT_TOPIC = "Lidar/Distance"
 
 
-#--------------------27/11/26-------------------------------------------------------
-# Cambiar la matriz por un array de 181x181 para almacenar los datos y porbar export
-#------------------------------------------------------------------------------------
+
 
 X = np.zeros((181* 181))
 Y = np.zeros((181* 181))
@@ -39,29 +37,43 @@ def on_message(client, userdata, msg):
         datos = json.loads(payload_texto)
 
         # 3. Extraer las variables
-        theta = datos.get("theta")
+        phi = datos.get("phi")
         distances = datos.get("distances", [])
 
-        # Validar que theta esté en rango y que lleguen 181 distancias (phi de 0 a 180)
-        if theta is not None and 0 <= int(theta) <= 180 and len(distances) == 181:
-            theta = int(theta)
-            for i in range(181):
-                phi = i
-                r = distances[i]
-                # Convertir coordenadas esféricas a cartesianas
-                X[theta * 181 + phi] = r * np.sin(np.deg2rad(theta)) * np.cos(np.deg2rad(phi))
-                Y[theta * 181 + phi] = r * np.sin(np.deg2rad(theta)) * np.sin(np.deg2rad(phi))
-                Z[theta * 181 + phi] = r * np.cos(np.deg2rad(theta))
-           #matriz_distancias[theta] = np.array(distances, dtype=float)
+        # Validar que phi esté en rango y que lleguen 181 distancias (theta de 0 a 180)
+        if phi is not None and 0 <= int(phi) <= 180 and len(distances) == 181:
+            phi = int(phi)
+            if phi % 2 == 0:
+                for i in range(181):
+                    theta = i
+                    r = distances[i]
+                    # Convertir coordenadas esféricas a cartesianas
+                    X[phi * 181 + theta] = r * np.sin(np.deg2rad(phi)) * np.cos(np.deg2rad(theta))
+                    Y[phi * 181 + theta] = r * np.sin(np.deg2rad(phi)) * np.sin(np.deg2rad(theta))
+                    Z[phi * 181 + theta] = r * np.cos(np.deg2rad(phi))
+            #matriz_distancias[phi] = np.array(distances, dtype=float)
 
-            print(f"Guardado theta={theta}° con {len(distances)} distancias.")
+                print(f"Guardado phi={phi}° con {len(distances)} distancias.")
+            else:
+                if phi % 2 != 0:
+                    distances = distances[::-1]  
+                    for i in range(181):
+                        theta = i
+                        r = distances[i]
+                        # Convertir coordenadas esféricas a cartesianas
+                        X[phi * 181 + theta] = r * np.sin(np.deg2rad(theta)) * np.cos(np.deg2rad(phi))
+                        Y[phi * 181 + theta] = r * np.sin(np.deg2rad(theta)) * np.sin(np.deg2rad(phi))
+                        Z[phi * 181 + theta] = r * np.cos(np.deg2rad(theta))
+                #matriz_distancias[theta] = np.array(distances, dtype=float)
+
+                print(f"Guardado phi={phi}° con {len(distances)} distancias.")
 
             # Cuando llega el ángulo final (180), pausamos loop_forever() para poder dibujar
-            if theta == 180:
+            if phi == 180:
                 barrido_listo = True
                 client.disconnect()
         else:
-            print(f" Mensaje ignorado: theta={theta}, cantidad de distancias={len(distances)}")
+            print(f" Mensaje ignorado: phi={phi}, cantidad de distancias={len(distances)}")
 
     except json.JSONDecodeError:
         print("Error: El mensaje recibido no es un JSON válido.")
@@ -79,9 +91,9 @@ def dibujar_plot_3d(X, Y, Z):
     fig.colorbar(sc, label='Distancia (m)')
     ax.scatter([0], [0], [0], color='red', s=80, label='Sensor Lidar (0,0,0)')
 
-    ax.set_xlabel('X (m)')
-    ax.set_ylabel('Y (m)')
-    ax.set_zlabel('Z (m)')
+    ax.set_xlabel('X (cm)')
+    ax.set_ylabel('Y (cm)')
+    ax.set_zlabel('Z (cm)')
     ax.set_title('Nube de Puntos 3D - Lidar')
     ax.legend()
     ax.set_box_aspect([1, 1, 1])

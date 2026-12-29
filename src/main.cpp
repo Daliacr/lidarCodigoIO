@@ -43,8 +43,10 @@ PubSubClient client(espClient);
 JsonDocument doc;
 
 uint16_t  distanceT;//cm
-unsigned long t1, t2;
-bool barrido = false;
+int phi = 0;
+int theta = 0;
+volatile unsigned long t1, t2;
+volatile bool barrido = false;
 
 //-----------------------Declaración de funciones -------------------
 void wifiSetup();
@@ -84,39 +86,37 @@ void loop() {
   client.loop(); 
   while(barrido){
  
-    for(uint8_t j = 0; j <= 180;j++)//Comienza el barrido con el ángulo theta
+    for(int phi = 0; phi <= 180; phi++)//Comienza el barrido 
     { 
-      MOTOR_AZ.write(j);
-      client.loop();
-      doc["theta"] = j;
+
+      MOTOR_AZ.write(phi);
+
+      
+      doc["phi"] = phi;
       JsonArray distances = doc["distances"].to<JsonArray>();
       /*El array se irá enviado con el siguiente formato : 
       theta: <valor>, distances: [<valor1>, <valor2>, ...] */
-
-      if(j%2 == 0) //Si el ángulo es par o cero irá hacia un lado si no al contrario
+      client.loop();
+      if(phi%2 == 0) //Si el ángulo es par o cero irá hacia un lado si no al contrario
       { 
-        for(uint8_t i = 0; i <= 180; i++) //Movemos el angulo phi y creamos el vector de distancias
+        for(int theta = 0; theta <= 180; theta++) //Movemos el angulo phi y creamos el vector de distancias
         {
-
-          MOTOR_LA.write(i);
-          if(TFmini.measure())
-          {                     
-            distanceT = leerTFmini();
-            if(distanceT > 1200) distanceT = 0; //Descartar valores erroneos
-            distances.add(distanceT); //Añadimos la distancia
-        }
-        if(!barrido) break; 
+          MOTOR_LA.write(theta);
+          delay(25);        
+          distanceT = leerTFmini(); 
+          if(distanceT > 1200) distanceT = 0; //Descartar valores erroneos
+          distances.add(distanceT); //Añadimos la distancia
+          if(!barrido) break; 
 
         }
     }else{
-      for(uint8_t i = 181; i > 0; i--)
+      for(int theta = 181; theta > 0; theta--)
       {
-          MOTOR_LA.write(i);
-          if(TFmini.measure()){                                
-            distanceT = leerTFmini();
-            if(distanceT > 1200) distanceT = 0;
-            distances.add(distanceT);     
-          }
+          MOTOR_LA.write(theta);
+          delay(25);                             
+          distanceT = leerTFmini();
+          if(distanceT > 1200) distanceT = 0;
+          distances.add(distanceT);     
           if(!barrido) break;
         } 
       }
@@ -127,6 +127,17 @@ void loop() {
       client.publish(MQTT_TOPIC, buffer, n);
       if(!barrido) break; 
     }
+    delay(200);
+    doc["phi"] = 0;
+    JsonArray distances = doc["distances"].to<JsonArray>();
+    char buffer[1024];
+    size_t n = serializeJson(doc, buffer);
+    client.publish(MQTT_TOPIC, buffer, n);
+    if(barrido){
+    for(int phi = 180; phi >= 0; phi--){ MOTOR_AZ.write(phi); delay(25);}
+    for(int theta = 180; theta >= 0; theta--){ MOTOR_LA.write(theta); delay(25);}
+    }
+    
     barrido = false; //Termina el barrido
   }
 }
@@ -169,11 +180,18 @@ void servoSetup()
   ESP32PWM::allocateTimer(2);
   ESP32PWM::allocateTimer(3);
 
+
   MOTOR_AZ.setPeriodHertz(50);
   MOTOR_LA.setPeriodHertz(50);
 
-  MOTOR_AZ.attach(PIN_SERVO_AZ, 500, 2400);
-  MOTOR_LA.attach(PIN_SERVO_LA, 500, 2400);
+
+
+  MOTOR_AZ.attach(PIN_SERVO_AZ, 500, 2500);
+  MOTOR_LA.attach(PIN_SERVO_LA, 500, 2500);
+
+  MOTOR_AZ.setTimerWidth(14);//Ajuste de resolución para evitar el salto de los impares
+  MOTOR_LA.setTimerWidth(14);
+
 }
 
 uint16_t leerTFmini() {
@@ -201,8 +219,6 @@ uint16_t leerTFmini() {
   return 0; // Timeout o trama inválida
 }
 
-
-
 void IRAM_ATTR  inicio(){
   t1 = millis();
   if(t1 - t2 > 100){ 
@@ -215,6 +231,7 @@ void IRAM_ATTR  parada(){
   t1 = millis();
   if(t1 - t2 > 100){ 
     barrido = false;
+
   }
   t2 = t1;
 }
