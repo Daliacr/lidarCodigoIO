@@ -85,7 +85,7 @@ def archivo_las(X, Y, Z):
     header.scales = np.array([0.01, 0.01, 0.01])
     header.offsets = np.array([0.0, 0.0, 0.0])
 
-    # 2. Crear el objeto LAS y asignar los arrays APLANADOS (.ravel())
+    # 2. Crear el objeto LAS
     las_file = laspy.LasData(header)
     las_file.x = X
     las_file.y = Y
