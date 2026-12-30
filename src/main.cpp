@@ -147,12 +147,15 @@ void loop() {
       if(!barrido) break; 
     }
     delay(200);
+    //Enviamos un mensaje final para acabar
     doc["phi"] = 0;
     JsonArray distances = doc["distances"].to<JsonArray>();
     char buffer[1024];
     size_t n = serializeJson(doc, buffer);
     client.publish(MQTT_TOPIC, buffer, n);
-    if(barrido){
+
+    if(barrido)
+    {
     for(int phi = 180; phi >= 0; phi--){ MOTOR_AZ.write(phi); delay(25);}
     for(int theta = 180; theta >= 0; theta--){ MOTOR_LA.write(theta); delay(25);}
     }
