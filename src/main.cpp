@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <esp_sleep.h>
 
 // El ESP32 tiene Serial2 por hardware en los pines 16 y 17 
 #define RXD2 17 // Conectar al TX (Azul) del TFmini
@@ -46,6 +47,8 @@ uint16_t  distanceT;//cm
 int phi = 0;
 int theta = 0;
 volatile unsigned long t1, t2;
+unsigned long t1_e ,t2_e;
+
 volatile bool barrido = false;
 
 //-----------------------Declaración de funciones -------------------
@@ -59,11 +62,17 @@ void IRAM_ATTR parada();
 
 void setup() {
 
+  pinMode(INICIO, INPUT); //Pin de inicio del barrido
+  pinMode(PARADA, INPUT_PULLUP); //Pin de parada del barrido
+
+  gpio_wakeup_enable(GPIO_NUM_21, GPIO_INTR_LOW_LEVEL); // Configura el pin 21 para despertar al ESP32
+  esp_sleep_enable_gpio_wakeup();
+
+
   Serial.begin(115200);
   Serial.println("Iniciando");
 
-  pinMode(INICIO, INPUT_PULLUP); //Pin de inicio del barrido
-  pinMode(PARADA, INPUT_PULLUP); //Pin de parada del barrido
+
 
   attachInterrupt(digitalPinToInterrupt(INICIO), inicio, FALLING);
   attachInterrupt(digitalPinToInterrupt(PARADA), parada, FALLING);
@@ -83,9 +92,55 @@ void setup() {
 }
 
 void loop() {
+  
   client.loop(); 
+  if (t1_e - t2_e > 10000 && !barrido) {
+    // Don't sleep if the button is currently held LOW
+    if (digitalRead(INICIO) == LOW) return;
+
+    Serial.println("Entrando en modo de bajo consumo");
+    Serial.flush();
+
+    // Stop MQTT/Wi-Fi cleanly before manual light sleep
+    client.disconnect();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+
+    // 1. Detach FALLING interrupt and arm LOW-level wakeup
+    detachInterrupt(digitalPinToInterrupt(INICIO));
+    gpio_wakeup_enable(GPIO_NUM_21, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+
+    // 2. Enter light sleep
+    esp_err_t result = esp_light_sleep_start();
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+
+    // 3. Disable wakeup and wait for release before restoring FALLING
+    gpio_wakeup_disable(GPIO_NUM_21);
+    while (digitalRead(INICIO) == LOW) {
+      delay(10);
+    }
+    attachInterrupt(digitalPinToInterrupt(INICIO), inicio, FALLING);
+
+    // 4. Reset idle timer so it doesn't go straight back to sleep
+    t1_e = millis();
+    t2_e = t1_e;
+
+    Serial.printf("result=%d, cause=%d, pin=%d\n", result, cause, digitalRead(INICIO));
+
+    if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+      barrido = true;
+      wifiSetup();
+      mqttSetup();
+    }
+  }
+
   while(barrido){
- 
+    if(t1_e - t2_e > 10000){
+      wifiSetup();
+      mqttSetup();
+    }
+
     for(int phi = 0; phi <= 180; phi++)//Comienza el barrido 
     { 
 
@@ -139,7 +194,11 @@ void loop() {
     }
     
     barrido = false; //Termina el barrido
+    t1_e = millis();
+    t2_e = t1_e;
   }
+  t1_e = millis();
+
 }
 
 
@@ -223,6 +282,7 @@ void IRAM_ATTR  inicio(){
   t1 = millis();
   if(t1 - t2 > 100){ 
     barrido = true;
+    
   }
   t2 = t1;
 }
@@ -231,6 +291,8 @@ void IRAM_ATTR  parada(){
   t1 = millis();
   if(t1 - t2 > 100){ 
     barrido = false;
+    t1_e = millis();
+    t2_e = t1_e;
 
   }
   t2 = t1;
