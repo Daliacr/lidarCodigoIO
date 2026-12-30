@@ -58,6 +58,7 @@ void servoSetup();
 uint16_t leerTFmini();
 void IRAM_ATTR inicio();
 void IRAM_ATTR parada();
+void sleepMode();
 //-------------------------------------------------------------------
 
 void setup() {
@@ -95,44 +96,7 @@ void loop() {
   
   client.loop(); 
   if (t1_e - t2_e > 10000 && !barrido) {
-    // Don't sleep if the button is currently held LOW
-    if (digitalRead(INICIO) == LOW) return;
-
-    Serial.println("Entrando en modo de bajo consumo");
-    Serial.flush();
-
-    // Stop MQTT/Wi-Fi cleanly before manual light sleep
-    client.disconnect();
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
-
-    // 1. Detach FALLING interrupt and arm LOW-level wakeup
-    detachInterrupt(digitalPinToInterrupt(INICIO));
-    gpio_wakeup_enable(GPIO_NUM_21, GPIO_INTR_LOW_LEVEL);
-    esp_sleep_enable_gpio_wakeup();
-
-    // 2. Enter light sleep
-    esp_err_t result = esp_light_sleep_start();
-    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-
-    // 3. Disable wakeup and wait for release before restoring FALLING
-    gpio_wakeup_disable(GPIO_NUM_21);
-    while (digitalRead(INICIO) == LOW) {
-      delay(10);
-    }
-    attachInterrupt(digitalPinToInterrupt(INICIO), inicio, FALLING);
-
-    // 4. Reset idle timer so it doesn't go straight back to sleep
-    t1_e = millis();
-    t2_e = t1_e;
-
-    Serial.printf("result=%d, cause=%d, pin=%d\n", result, cause, digitalRead(INICIO));
-
-    if (cause == ESP_SLEEP_WAKEUP_GPIO) {
-      barrido = true;
-      wifiSetup();
-      mqttSetup();
-    }
+    sleepMode(); // Entrar en modo de bajo consumo si no hay actividad durante 10 segundos
   }
 
   while(barrido){
@@ -253,7 +217,8 @@ void servoSetup()
 
 }
 
-uint16_t leerTFmini() {
+uint16_t leerTFmini()
+{
   uint8_t buf[9];
 
   // Descarta tramas viejas acumuladas para leer el dato más reciente
@@ -278,7 +243,8 @@ uint16_t leerTFmini() {
   return 0; // Timeout o trama inválida
 }
 
-void IRAM_ATTR  inicio(){
+void IRAM_ATTR  inicio()
+{
   t1 = millis();
   if(t1 - t2 > 100){ 
     barrido = true;
@@ -287,7 +253,8 @@ void IRAM_ATTR  inicio(){
   t2 = t1;
 }
 
-void IRAM_ATTR  parada(){
+void IRAM_ATTR  parada()
+{
   t1 = millis();
   if(t1 - t2 > 100){ 
     barrido = false;
@@ -297,3 +264,44 @@ void IRAM_ATTR  parada(){
   }
   t2 = t1;
 }
+
+void sleepMode()
+{
+// Don't sleep if the button is currently held LOW
+    if (digitalRead(INICIO) == LOW) return;
+
+    Serial.println("Entrando en modo de bajo consumo");
+
+
+    // Eliminamos la trama del sensor y desconectamos Wifi
+    Serial.flush();
+    client.disconnect();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+
+    // Quitamos la interrupción del pin de inicio y configuramos el pin para despertar al ESP32
+    detachInterrupt(digitalPinToInterrupt(INICIO));
+    gpio_wakeup_enable(GPIO_NUM_21, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+
+   
+    esp_err_t result = esp_light_sleep_start();
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+
+    //Al despertar, quitamos el despierte y ponemos la interrupción
+    gpio_wakeup_disable(GPIO_NUM_21);
+    while (digitalRead(INICIO) == LOW) {
+      delay(10);
+    }
+    attachInterrupt(digitalPinToInterrupt(INICIO), inicio, FALLING);
+
+    t1_e = millis();
+    t2_e = t1_e;
+
+    //Volvemos a conectar
+    if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+      barrido = true;
+      wifiSetup();
+      mqttSetup();
+    }
+  }
